@@ -42,9 +42,18 @@ CHANNELS = [
         "url": "https://t.me/+I55yoIA3bYhmZDBi",
         "id": -1004406015595
     },
+    {
+        "name": "KANAL 3",
+        "url": "https://t.me/+sM26oXYrgUZiZTA6",
+        "id": -1005845321121
+    },
+    {
+        "name": "KANAL 4",
+        "url": "https://t.me/+mCeUSnCf9Sc4YjEy",
+        "id": -1006068695902
+    },
 ]
 
-INSTAGRAM_URL = "https://www.instagram.com/tillobek_asqarov?utm_source=qr&stkn=d291aXk3YnVyamhn"
 CONTACT_ADMIN = "https://t.me/Asqarov_Hikmatillo"
 MAIN_CHANNEL_URL = "https://t.me/kinoci_bola"
 TARGET_CHANNEL = "@kinooooooolar"
@@ -95,7 +104,6 @@ async def get_subscription_keyboard(unsubscribed_channels: list):
     for ch in unsubscribed_channels:
         buttons.append([InlineKeyboardButton(text=f"📢 {ch['name']}ga a'zo bo'lish", url=ch["url"])])
 
-    buttons.append([InlineKeyboardButton(text="📸 Instagram sahifamiz", url=INSTAGRAM_URL)])
     buttons.append([InlineKeyboardButton(text="✅ A'zolikni tekshirish", callback_data="check_sub")])
     return InlineKeyboardMarkup(inline_keyboard=buttons)
 
@@ -122,7 +130,7 @@ async def start_handler(message: types.Message):
     else:
         text = (
             f"<b>Salom, {message.from_user.first_name}! 👋✨</b>\n\n"
-            f"🤖 <b>Botimiz xizmatlaridan to'liq va bepul foydalanish uchun</b> quyidagi rasmiy kanallarga hamda Instagram sahifamizga a'zo bo'ling:\n\n"
+            f"🤖 <b>Botimiz xizmatlaridan to'liq va bepul foydalanish uchun</b> quyidagi rasmiy kanallarga a'zo bo'ling:\n\n"
             f"📌 <i>A'zo bo'lib bo'lgach, «✅ A'zolikni tekshirish» tugmasini bosing!</i>"
         )
         keyboard = await get_subscription_keyboard(unsubbed)
@@ -194,7 +202,7 @@ async def search_movie_handler(message: types.Message):
 
     unsubbed = await check_user_subscriptions(message.from_user.id)
     if unsubbed:
-        text = "<b>⚠️ Botdan foydalanish uchun avval barcha kanallarga hamda Instagram sahifamizga a'zo bo'ling:</b> 🛑"
+        text = "<b>⚠️ Botdan foydalanish uchun avval barcha kanallarga a'zo bo'ling:</b> 🛑"
         keyboard = await get_subscription_keyboard(unsubbed)
         await message.answer(text, reply_markup=keyboard, parse_mode="HTML")
         return
@@ -230,7 +238,7 @@ async def on_startup(bot: Bot):
         "📢 Rasmiy kanalimiz: @kinoci_bola\n"
         "📞 Reklama va hamkorlik: @Asqarov_Hikmatillo"
     )
-    
+
     try:
         await bot.set_my_description(description_text)
         await bot.set_my_short_description("🎬 Kodi bo'yicha HD Kinolar boti 🍿 | @kinoci_bola")
