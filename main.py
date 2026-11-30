@@ -60,13 +60,13 @@ CHANNELS: list[dict[str, Any]] = [
     {
         "badge": "3️⃣ 🚀",
         "url": "https://t.me/+sM26oXYrgUZiZTA6",
-        "id": -5845321121,
+        "id": -1005845321121,
         "request_only": True,
     },
     {
         "badge": "4️⃣ 💎",
         "url": "https://t.me/+mCeUSnCf9Sc4YjEy",
-        "id": -6068695902,
+        "id": -1006068695902,
         "request_only": True,
     },
 ]
