@@ -180,8 +180,6 @@ async def process_chat_member_update(event: ChatMemberUpdated) -> None:
     chat_id = event.chat.id
 
     if new_status in {"member", "administrator", "creator"}:
-        # Rasmiy a'zo bo'lsa, vaqtinchalik join_request belgisini olib tashlaymiz;
-        # chiqib ketsa get_chat_member darhol 'left' qaytaradi.
         remove_join_request(user_id, chat_id)
     elif new_status in {"left", "kicked"}:
         remove_join_request(user_id, chat_id)
@@ -292,18 +290,18 @@ async def handle_ping(request: web.Request) -> web.Response:
     return web.Response(text="OK", status=200)
 
 
-async def on_startup(bot_instance: Bot) -> None:
+async def on_startup(bot: Bot) -> None:
     try:
-        await bot_instance.set_my_description(
+        await bot.set_my_description(
             "🎬 Kino kodini yuboring va darhol tomosha qiling! ⚡️"
         )
-        await bot_instance.set_my_short_description(
+        await bot.set_my_short_description(
             "🎬 Kod bo'yicha tezkor kinolar boti ⚡️"
         )
     except Exception as exc:
         logger.error("Bot tavsifini o'rnatishda xatolik: %s", exc)
 
-    await bot_instance.set_webhook(
+    await bot.set_webhook(
         url=WEBHOOK_URL,
         secret_token=WEBHOOK_SECRET,
         allowed_updates=["message", "callback_query", "chat_join_request", "chat_member"],
@@ -312,8 +310,8 @@ async def on_startup(bot_instance: Bot) -> None:
     logger.info("Webhook o'rnatildi: %s", WEBHOOK_URL)
 
 
-async def on_shutdown(bot_instance: Bot) -> None:
-    await bot_instance.session.close()
+async def on_shutdown(bot: Bot) -> None:
+    await bot.session.close()
 
 
 dp.startup.register(on_startup)
