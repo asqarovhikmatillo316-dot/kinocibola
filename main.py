@@ -44,8 +44,6 @@ WEBHOOK_URL = f"{RENDER_EXTERNAL_URL.rstrip('/')}{WEBHOOK_PATH}"
 # =========================
 # KANAL SOZLAMALARI
 # =========================
-# Eslatma: Telegram kanal/superguruh ID'lari odatda -100 bilan boshlanadi.
-# Agar -5845321121 / -6068695902 ishlamasa, haqiqiy ID'ni tekshirib ko'ring.
 CHANNELS: list[dict[str, Any]] = [
     {
         "badge": "1️⃣ ⚡️",
@@ -133,7 +131,6 @@ async def check_user_subscriptions(user_id: int) -> list[dict[str, Any]]:
     for channel in CHANNELS:
         ch_id = channel["id"]
 
-        # Foydalanuvchi allaqachon qo'shilish so'rovi yuborgan bo'lsa
         if ch_id in user_requests:
             continue
 
@@ -179,9 +176,7 @@ async def process_chat_member_update(event: ChatMemberUpdated) -> None:
     user_id = event.from_user.id
     chat_id = event.chat.id
 
-    if new_status in {"member", "administrator", "creator"}:
-        remove_join_request(user_id, chat_id)
-    elif new_status in {"left", "kicked"}:
+    if new_status in {"member", "administrator", "creator", "left", "kicked"}:
         remove_join_request(user_id, chat_id)
 
 
@@ -190,6 +185,7 @@ async def start_handler(message: types.Message) -> None:
     if not message.from_user:
         return
 
+    logger.info("/start keldi: user=%s", message.from_user.id)
     unsubbed = await check_user_subscriptions(message.from_user.id)
 
     if not unsubbed:
