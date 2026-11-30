@@ -25,13 +25,16 @@ logging.basicConfig(
 logger = logging.getLogger(__name__)
 
 # =========================
-# ENV SOZLAMALARI
+# ENV & ADMIN SOZLAMALARI
 # =========================
 BOT_TOKEN = os.getenv("BOT_TOKEN")
 RENDER_EXTERNAL_URL = os.getenv("RENDER_EXTERNAL_URL")
 WEBHOOK_PATH = "/telegram-webhook"
 WEBHOOK_SECRET = os.getenv("WEBHOOK_SECRET", "kino-bot-secret-2026")
 JOIN_REQUESTS_FILE = Path(os.getenv("JOIN_REQUESTS_FILE", "join_requests.json"))
+
+# Render Environment'da ADMIN_ID bo'lsa shuni oladi, bo'lmasa pastdagi sonni ishlatadi
+ADMIN_ID = int(os.getenv("ADMIN_ID", "0"))  # <-- Masalan: "123456789" o'rniga o'z ID'ingizni qo'ying
 
 if not BOT_TOKEN:
     raise RuntimeError("BOT_TOKEN topilmadi!")
@@ -122,6 +125,27 @@ def remove_join_request(user_id: int, chat_id: int) -> None:
 
 
 # =========================
+# ADMIN BILDIRISHNOMALARI
+# =========================
+def format_user_info(user: types.User) -> str:
+    username = f"@{user.username}" if user.username else "yo'q"
+    return (
+        f"👤 <b>Ism:</b> {user.full_name}\n"
+        f"🔗 <b>Username:</b> {username}\n"
+        f"🆔 <b>ID:</b> <code>{user.id}</code>"
+    )
+
+
+async def notify_admin(text: str) -> None:
+    if not ADMIN_ID:
+        return
+    try:
+        await bot.send_message(chat_id=ADMIN_ID, text=text, parse_mode="HTML")
+    except Exception as exc:
+        logger.warning("Adminga xabar yuborilmadi: %s", exc)
+
+
+# =========================
 # OBUNA TEKSHIRISH & KLAVIATURA
 # =========================
 async def check_user_subscriptions(user_id: int) -> list[dict[str, Any]]:
@@ -180,12 +204,37 @@ async def process_chat_member_update(event: ChatMemberUpdated) -> None:
         remove_join_request(user_id, chat_id)
 
 
+@dp.my_chat_member()
+async def process_my_chat_member(event: ChatMemberUpdated) -> None:
+    if event.chat.type != "private" or not event.from_user:
+        return
+    if event.from_user.id == ADMIN_ID:
+        return
+
+    new_status = event.new_chat_member.status
+    if new_status == "kicked":
+        await notify_admin(
+            f"🔴 <b>Bot bloklandi</b>\n\n"
+            f"{format_user_info(event.from_user)}"
+        )
+    elif new_status == "member":
+        await notify_admin(
+            f"🔵 <b>Bot qayta faollashtirildi</b>\n\n"
+            f"{format_user_info(event.from_user)}"
+        )
+
+
 @dp.message(Command("start"))
 async def start_handler(message: types.Message) -> None:
     if not message.from_user:
         return
 
-    logger.info("/start keldi: user=%s", message.from_user.id)
+    if message.from_user.id != ADMIN_ID:
+        await notify_admin(
+            f"🟢 <b>/start bosildi</b>\n\n"
+            f"{format_user_info(message.from_user)}"
+        )
+
     unsubbed = await check_user_subscriptions(message.from_user.id)
 
     if not unsubbed:
@@ -300,7 +349,13 @@ async def on_startup(bot: Bot) -> None:
     await bot.set_webhook(
         url=WEBHOOK_URL,
         secret_token=WEBHOOK_SECRET,
-        allowed_updates=["message", "callback_query", "chat_join_request", "chat_member"],
+        allowed_updates=[
+            "message",
+            "callback_query",
+            "chat_join_request",
+            "chat_member",
+            "my_chat_member",
+        ],
         drop_pending_updates=False,
     )
     logger.info("Webhook o'rnatildi: %s", WEBHOOK_URL)
