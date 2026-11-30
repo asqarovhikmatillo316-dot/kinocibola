@@ -1,16 +1,28 @@
-import os
+import json
 import logging
-from aiohttp import web
+import os
+from pathlib import Path
+from typing import Any
 
+from aiohttp import web
 from aiogram import Bot, Dispatcher, F, types
 from aiogram.filters import Command
-from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton, ChatJoinRequest
+from aiogram.types import (
+    ChatJoinRequest,
+    ChatMemberUpdated,
+    InlineKeyboardButton,
+    InlineKeyboardMarkup,
+)
 from aiogram.webhook.aiohttp_server import SimpleRequestHandler, setup_application
 
 # =========================
 # LOGGING
 # =========================
-logging.basicConfig(level=logging.INFO)
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s | %(levelname)s | %(name)s | %(message)s",
+)
+logger = logging.getLogger(__name__)
 
 # =========================
 # ENV SOZLAMALARI
@@ -19,6 +31,7 @@ BOT_TOKEN = os.getenv("BOT_TOKEN")
 RENDER_EXTERNAL_URL = os.getenv("RENDER_EXTERNAL_URL")
 WEBHOOK_PATH = "/telegram-webhook"
 WEBHOOK_SECRET = os.getenv("WEBHOOK_SECRET", "kino-bot-secret-2026")
+JOIN_REQUESTS_FILE = Path(os.getenv("JOIN_REQUESTS_FILE", "join_requests.json"))
 
 if not BOT_TOKEN:
     raise RuntimeError("BOT_TOKEN topilmadi!")
@@ -26,252 +39,293 @@ if not BOT_TOKEN:
 if not RENDER_EXTERNAL_URL:
     raise RuntimeError("RENDER_EXTERNAL_URL topilmadi!")
 
-WEBHOOK_URL = f"{RENDER_EXTERNAL_URL}{WEBHOOK_PATH}"
+WEBHOOK_URL = f"{RENDER_EXTERNAL_URL.rstrip('/')}{WEBHOOK_PATH}"
 
 # =========================
-# BOT VA KANAL SOZLAMALARI
+# KANAL SOZLAMALARI
 # =========================
-CHANNELS = [
+# Eslatma: Telegram kanal/superguruh ID'lari odatda -100 bilan boshlanadi.
+# Agar -5845321121 / -6068695902 ishlamasa, haqiqiy ID'ni tekshirib ko'ring.
+CHANNELS: list[dict[str, Any]] = [
     {
-        "name": "NEWS",
+        "badge": "1️⃣ ⚡️",
         "url": "https://t.me/+8ibfJL_Q_FU5YzEy",
-        "id": -1003973741534
+        "id": -1003973741534,
+        "request_only": False,
     },
     {
-        "name": "HD",
+        "badge": "2️⃣ 🔥",
         "url": "https://t.me/+I55yoIA3bYhmZDBi",
-        "id": -1004406015595
+        "id": -1004406015595,
+        "request_only": False,
     },
     {
-        "name": "KANAL 3",
+        "badge": "3️⃣ 🚀",
         "url": "https://t.me/+sM26oXYrgUZiZTA6",
-        "id": -1005845321121
+        "id": -5845321121,
+        "request_only": True,
     },
     {
-        "name": "KANAL 4",
+        "badge": "4️⃣ 💎",
         "url": "https://t.me/+mCeUSnCf9Sc4YjEy",
-        "id": -1006068695902
+        "id": -6068695902,
+        "request_only": True,
     },
 ]
 
-CONTACT_ADMIN = "https://t.me/Asqarov_Hikmatillo"
-MAIN_CHANNEL_URL = "https://t.me/kinoci_bola"
 TARGET_CHANNEL = "@kinooooooolar"
-
-JOIN_REQUESTS = {}
 
 bot = Bot(token=BOT_TOKEN)
 dp = Dispatcher()
 
 
 # =========================
-# HANDLERS & LOGIC
+# JOIN REQUEST SAQLASH (JSON)
 # =========================
-@dp.chat_join_request()
-async def process_join_request(chat_join_request: ChatJoinRequest):
-    user_id = chat_join_request.from_user.id
-    chat_id = chat_join_request.chat.id
+def load_join_requests() -> dict[int, set[int]]:
+    if not JOIN_REQUESTS_FILE.exists():
+        return {}
+    try:
+        raw = json.loads(JOIN_REQUESTS_FILE.read_text(encoding="utf-8"))
+        return {int(uid): {int(cid) for cid in cids} for uid, cids in raw.items()}
+    except Exception as exc:
+        logger.error("join_requests.json o'qishda xatolik: %s", exc)
+        return {}
 
-    if user_id not in JOIN_REQUESTS:
-        JOIN_REQUESTS[user_id] = set()
 
-    JOIN_REQUESTS[user_id].add(chat_id)
+def save_join_requests(data: dict[int, set[int]]) -> None:
+    try:
+        serializable = {str(uid): sorted(cids) for uid, cids in data.items() if cids}
+        JOIN_REQUESTS_FILE.write_text(
+            json.dumps(serializable, ensure_ascii=False, indent=2),
+            encoding="utf-8",
+        )
+    except Exception as exc:
+        logger.error("join_requests.json yozishda xatolik: %s", exc)
 
 
-async def check_user_subscriptions(user_id: int):
-    unsubscribed_channels = []
+JOIN_REQUESTS: dict[int, set[int]] = load_join_requests()
+
+
+def record_join_request(user_id: int, chat_id: int) -> None:
+    user_chats = JOIN_REQUESTS.setdefault(user_id, set())
+    if chat_id not in user_chats:
+        user_chats.add(chat_id)
+        save_join_requests(JOIN_REQUESTS)
+
+
+def remove_join_request(user_id: int, chat_id: int) -> None:
+    user_chats = JOIN_REQUESTS.get(user_id)
+    if user_chats and chat_id in user_chats:
+        user_chats.discard(chat_id)
+        if not user_chats:
+            JOIN_REQUESTS.pop(user_id, None)
+        save_join_requests(JOIN_REQUESTS)
+
+
+# =========================
+# OBUNA TEKSHIRISH & KLAVIATURA
+# =========================
+async def check_user_subscriptions(user_id: int) -> list[dict[str, Any]]:
+    unsubscribed: list[dict[str, Any]] = []
+    user_requests = JOIN_REQUESTS.get(user_id, set())
 
     for channel in CHANNELS:
         ch_id = channel["id"]
-        user_requests = JOIN_REQUESTS.get(user_id, set())
 
+        # Foydalanuvchi allaqachon qo'shilish so'rovi yuborgan bo'lsa
         if ch_id in user_requests:
             continue
 
         try:
             member = await bot.get_chat_member(chat_id=ch_id, user_id=user_id)
-            if member.status in ["left", "kicked"]:
-                unsubscribed_channels.append(channel)
-        except Exception as e:
-            logging.error(f"Xatolik ({channel['name']}): {e}")
-            unsubscribed_channels.append(channel)
+            if member.status in {"left", "kicked"}:
+                unsubscribed.append(channel)
+        except Exception as exc:
+            logger.error("Kanalni tekshirishda xatolik (%s / %s): %s", channel["badge"], ch_id, exc)
+            unsubscribed.append(channel)
 
-    return unsubscribed_channels
+    return unsubscribed
 
 
-async def get_subscription_keyboard(unsubscribed_channels: list):
-    buttons = []
+def build_subscription_keyboard(unsubscribed_channels: list[dict[str, Any]]) -> InlineKeyboardMarkup:
+    rows: list[list[InlineKeyboardButton]] = []
     for ch in unsubscribed_channels:
-        buttons.append([InlineKeyboardButton(text=f"📢 {ch['name']}ga a'zo bo'lish", url=ch["url"])])
+        action_text = "so'rov yuborish" if ch.get("request_only") else "a'zo bo'lish"
+        rows.append(
+            [
+                InlineKeyboardButton(
+                    text=f"{ch['badge']} — {action_text}",
+                    url=ch["url"],
+                )
+            ]
+        )
+    rows.append([InlineKeyboardButton(text="✅ Tekshirish", callback_data="check_sub")])
+    return InlineKeyboardMarkup(inline_keyboard=rows)
 
-    buttons.append([InlineKeyboardButton(text="✅ A'zolikni tekshirish", callback_data="check_sub")])
-    return InlineKeyboardMarkup(inline_keyboard=buttons)
+
+# =========================
+# HANDLERS
+# =========================
+@dp.chat_join_request()
+async def process_join_request(event: ChatJoinRequest) -> None:
+    record_join_request(event.from_user.id, event.chat.id)
+    logger.info("Join request qabul qilindi: user=%s, chat=%s", event.from_user.id, event.chat.id)
 
 
-def get_main_menu_keyboard():
-    buttons = [
-        [InlineKeyboardButton(text="🎬 Kinolarni qidirish", callback_data="search_info")],
-        [InlineKeyboardButton(text="ℹ️ Bot haqida", callback_data="about_bot")]
-    ]
-    return InlineKeyboardMarkup(inline_keyboard=buttons)
+@dp.chat_member()
+async def process_chat_member_update(event: ChatMemberUpdated) -> None:
+    new_status = event.new_chat_member.status
+    user_id = event.from_user.id
+    chat_id = event.chat.id
+
+    if new_status in {"member", "administrator", "creator"}:
+        # Rasmiy a'zo bo'lsa, vaqtinchalik join_request belgisini olib tashlaymiz;
+        # chiqib ketsa get_chat_member darhol 'left' qaytaradi.
+        remove_join_request(user_id, chat_id)
+    elif new_status in {"left", "kicked"}:
+        remove_join_request(user_id, chat_id)
 
 
 @dp.message(Command("start"))
-async def start_handler(message: types.Message):
+async def start_handler(message: types.Message) -> None:
+    if not message.from_user:
+        return
+
     unsubbed = await check_user_subscriptions(message.from_user.id)
 
     if not unsubbed:
-        text = (
-            f"<b>Salom, {message.from_user.first_name}! 👋🍿</b>\n\n"
-            f"🎬 <b>Rasmiy Kino qidiruv botiga xush kelibsiz!</b>\n\n"
-            f"👉 Kino ko'rish uchun kino kodini yuboring (Masalan: <code>3</code>)."
+        await message.answer(
+            "🎬 <b>Kino kodini yuboring!</b> ⚡️\n"
+            "Masalan: <code>3</code>",
+            parse_mode="HTML",
         )
-        await message.answer(text, reply_markup=get_main_menu_keyboard(), parse_mode="HTML")
-    else:
-        text = (
-            f"<b>Salom, {message.from_user.first_name}! 👋✨</b>\n\n"
-            f"🤖 <b>Botimiz xizmatlaridan to'liq va bepul foydalanish uchun</b> quyidagi rasmiy kanallarga a'zo bo'ling:\n\n"
-            f"📌 <i>A'zo bo'lib bo'lgach, «✅ A'zolikni tekshirish» tugmasini bosing!</i>"
-        )
-        keyboard = await get_subscription_keyboard(unsubbed)
-        await message.answer(text, reply_markup=keyboard, parse_mode="HTML")
+        return
+
+    await message.answer(
+        "🔒 <b>Davom etish uchun quyidagilarni bajaring:</b>\n"
+        "<i>So'ngra «✅ Tekshirish» tugmasini bosing.</i>",
+        reply_markup=build_subscription_keyboard(unsubbed),
+        parse_mode="HTML",
+    )
 
 
 @dp.callback_query(F.data == "check_sub")
-async def check_subscription_callback(callback: types.CallbackQuery):
-    user_id = callback.from_user.id
-    unsubbed = await check_user_subscriptions(user_id)
+async def check_subscription_callback(callback: types.CallbackQuery) -> None:
+    if not callback.from_user or not callback.message:
+        return
+
+    unsubbed = await check_user_subscriptions(callback.from_user.id)
 
     if unsubbed:
-        await callback.answer("❌ Hali barcha Telegram kanallariga a'zo bo'lmadingiz!", show_alert=True)
-        keyboard = await get_subscription_keyboard(unsubbed)
+        await callback.answer("Bularga ham a'zo bo'ling! 👇", show_alert=False)
         try:
-            await callback.message.edit_reply_markup(reply_markup=keyboard)
+            await callback.message.edit_text(
+                "⚠️ <b>Bularga ham a'zo bo'ling:</b>\n"
+                "<i>Qolganlarini bajargach, yana «✅ Tekshirish» tugmasini bosing.</i>",
+                reply_markup=build_subscription_keyboard(unsubbed),
+                parse_mode="HTML",
+            )
         except Exception:
             pass
         return
 
-    await callback.message.delete()
-    text = (
-        "<b>🎉 Rahmat! A'zolik muvaffaqiyatli tasdiqlandi.</b> ✅\n\n"
-        "🍿 <b>Endi sevimli kinoingiz kodini yuborishingiz mumkin!</b>\n"
-        "<i>(Masalan: <code>3</code>)</i>"
+    await callback.answer("Tasdiqlandi! ✅")
+    try:
+        await callback.message.delete()
+    except Exception:
+        pass
+
+    await callback.message.answer(
+        "✅ <b>Tasdiqlandi! Endi kino kodini yuboring:</b> 🍿\n"
+        "Masalan: <code>3</code>",
+        parse_mode="HTML",
     )
-    await callback.message.answer(text, reply_markup=get_main_menu_keyboard(), parse_mode="HTML")
 
 
-@dp.callback_query(F.data == "about_bot")
-async def about_bot_callback(callback: types.CallbackQuery):
-    about_keyboard = InlineKeyboardMarkup(
-        inline_keyboard=[
-            [InlineKeyboardButton(text="📢 Rasmiy kanalimiz", url=MAIN_CHANNEL_URL)],
-            [InlineKeyboardButton(text="📞 Bog'lanish", url=CONTACT_ADMIN)]
-        ]
-    )
-    text = (
-        "<b>🤖 Bot haqida ma'lumot:</b>\n\n"
-        "🎥 <b>Kino Bot</b> — ushbu bot orqali siz eng saralangan kinolar va seriallarni kodi orqali osongina yuklab olishingiz mumkin.\n\n"
-        "⚡️ <b>Imkoniyatlar:</b>\n"
-        "• Yuqori tezlik va HD sifat 💎\n"
-        "• Reklamasiz va qulay qidiruv 🔍\n"
-        "• Doimiy yangilanib boruvchi kino baza 📈"
-    )
-    await callback.message.answer(text, reply_markup=about_keyboard, parse_mode="HTML")
-    await callback.answer()
-
-
-@dp.callback_query(F.data == "search_info")
-async def search_info_callback(callback: types.CallbackQuery):
-    search_keyboard = InlineKeyboardMarkup(
-        inline_keyboard=[
-            [InlineKeyboardButton(text="📢 Rasmiy kanalimiz", url=MAIN_CHANNEL_URL)]
-        ]
-    )
-    text = (
-        "🔎 <b>Kino izlash uchun shunchaki kino kodini chatga yozib yuboring (Masalan: <code>3</code>).</b>\n\n"
-        "🍿 Kinolar kodini va eng so'nggi yangiliklarni rasmiy kanalimizdan topishingiz mumkin:"
-    )
-    await callback.message.answer(text, reply_markup=search_keyboard, parse_mode="HTML")
-    await callback.answer()
-
-
-@dp.message()
-async def search_movie_handler(message: types.Message):
-    if not message.text:
+@dp.message(F.text)
+async def search_movie_handler(message: types.Message) -> None:
+    if not message.from_user or not message.text:
         return
 
     unsubbed = await check_user_subscriptions(message.from_user.id)
     if unsubbed:
-        text = "<b>⚠️ Botdan foydalanish uchun avval barcha kanallarga a'zo bo'ling:</b> 🛑"
-        keyboard = await get_subscription_keyboard(unsubbed)
-        await message.answer(text, reply_markup=keyboard, parse_mode="HTML")
+        await message.answer(
+            "⚠️ <b>Bularga ham a'zo bo'ling:</b>",
+            reply_markup=build_subscription_keyboard(unsubbed),
+            parse_mode="HTML",
+        )
         return
 
     code = message.text.strip()
     if not code.isdigit():
-        await message.answer("⚠️ Iltimos, faqat raqamlardan iborat kino kodini yuboring (Masalan: <code>3</code>). 🔢", parse_mode="HTML")
+        await message.answer(
+            "🔢 Faqat raqamdan iborat kino kodini yuboring (masalan: <code>3</code>).",
+            parse_mode="HTML",
+        )
         return
 
-    msg = await message.answer("🔎 <i>Kino qidirilmoqda, biroz kuting...</i> 🍿", parse_mode="HTML")
+    status_msg = await message.answer("🔎 <i>Kino yuborilmoqda...</i>", parse_mode="HTML")
 
     try:
-        await bot.copy_message(chat_id=message.chat.id, from_chat_id=TARGET_CHANNEL, message_id=int(code))
-        await msg.delete()
-    except Exception:
-        await msg.edit_text(f"❌ <b>Kino kodi «{code}» bo'yicha hech narsa topilmadi.</b> 😔", parse_mode="HTML")
+        await bot.copy_message(
+            chat_id=message.chat.id,
+            from_chat_id=TARGET_CHANNEL,
+            message_id=int(code),
+        )
+        try:
+            await status_msg.delete()
+        except Exception:
+            pass
+    except Exception as exc:
+        logger.warning("Kino topilmadi yoki nusxalanmadi (code=%s): %s", code, exc)
+        await status_msg.edit_text(
+            f"❌ <b>«{code}» kodi bo'yicha kino topilmadi.</b>",
+            parse_mode="HTML",
+        )
 
 
 # =========================
-# CRON-JOB VA PING ROUTE
+# PING & WEBHOOK LIFECYCLE
 # =========================
-async def handle_ping(request):
-    return web.Response(text="Bot is active!", status=200)
+async def handle_ping(request: web.Request) -> web.Response:
+    return web.Response(text="OK", status=200)
 
 
-# =========================
-# WEBHOOK EVENTS & BOT SETTINGS
-# =========================
-async def on_startup(bot: Bot):
-    description_text = (
-        "🍿 Rasmiy Kino va Seriallar Boti!\n\n"
-        "🎬 Botimizda sara kinolarni kodi orqali yuklab olishingiz mumkin.\n\n"
-        "📢 Rasmiy kanalimiz: @kinoci_bola\n"
-        "📞 Reklama va hamkorlik: @Asqarov_Hikmatillo"
-    )
-
+async def on_startup(bot_instance: Bot) -> None:
     try:
-        await bot.set_my_description(description_text)
-        await bot.set_my_short_description("🎬 Kodi bo'yicha HD Kinolar boti 🍿 | @kinoci_bola")
-    except Exception as e:
-        logging.error(f"Tavsifni o'rnatishda xatolik: {e}")
+        await bot_instance.set_my_description(
+            "🎬 Kino kodini yuboring va darhol tomosha qiling! ⚡️"
+        )
+        await bot_instance.set_my_short_description(
+            "🎬 Kod bo'yicha tezkor kinolar boti ⚡️"
+        )
+    except Exception as exc:
+        logger.error("Bot tavsifini o'rnatishda xatolik: %s", exc)
 
-    await bot.set_webhook(
+    await bot_instance.set_webhook(
         url=WEBHOOK_URL,
         secret_token=WEBHOOK_SECRET,
-        drop_pending_updates=True
+        allowed_updates=["message", "callback_query", "chat_join_request", "chat_member"],
+        drop_pending_updates=False,
     )
-    logging.info(f"Webhook muvaffaqiyatli o'rnatildi: {WEBHOOK_URL}")
+    logger.info("Webhook o'rnatildi: %s", WEBHOOK_URL)
 
 
-async def on_shutdown(bot: Bot):
-    await bot.delete_webhook()
-    await bot.session.close()
+async def on_shutdown(bot_instance: Bot) -> None:
+    await bot_instance.session.close()
 
 
 dp.startup.register(on_startup)
 dp.shutdown.register(on_shutdown)
 
-# =========================
-# MAIN APP
-# =========================
 app = web.Application()
-
-app.router.add_route('*', '/', handle_ping)
+app.router.add_route("*", "/", handle_ping)
 
 SimpleRequestHandler(
     dispatcher=dp,
     bot=bot,
-    secret_token=WEBHOOK_SECRET
+    secret_token=WEBHOOK_SECRET,
 ).register(app, path=WEBHOOK_PATH)
 
 setup_application(app, dp, bot=bot)
