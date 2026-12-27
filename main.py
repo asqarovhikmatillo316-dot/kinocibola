@@ -45,7 +45,7 @@ if not RENDER_EXTERNAL_URL:
 WEBHOOK_URL = f"{RENDER_EXTERNAL_URL.rstrip('/')}{WEBHOOK_PATH}"
 
 # =========================
-# KANAL & INSTAGRAM SOZLAMALARI
+# KANAL SOZLAMALARI
 # =========================
 CHANNELS: list[dict[str, Any]] = [
     {
@@ -74,7 +74,6 @@ CHANNELS: list[dict[str, Any]] = [
     },
 ]
 
-INSTAGRAM_URL = "https://www.instagram.com/_kinochibola7?jplx=cGFtZ24wc2VwenQy"
 TARGET_CHANNEL = "@kinooooooolar"
 
 bot = Bot(token=BOT_TOKEN)
@@ -179,15 +178,6 @@ def build_subscription_keyboard(unsubscribed_channels: list[dict[str, Any]]) -> 
                 InlineKeyboardButton(
                     text=f"{ch['badge']} — {action_text}",
                     url=ch["url"],
-                )
-            ]
-        )
-    if INSTAGRAM_URL:
-        rows.append(
-            [
-                InlineKeyboardButton(
-                    text="📸 Instagram — follow bo'lish",
-                    url=INSTAGRAM_URL,
                 )
             ]
         )
